@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Funny Face</title>
+<link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#14101f">
+<link rel="icon" href="/icon-192.png">
+<style>
+:root{--bg:#14101f;--ink:#fff7e0;--pop:#ffd23f;--hot:#ff4f8b}
+*{box-sizing:border-box}html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font-family:ui-rounded,"Segoe UI",system-ui,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+video.src{display:none}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;background:var(--bg);padding:24px;text-align:center}
+#start h1{font-size:clamp(44px,14vw,84px);margin:0;line-height:.95;transform:rotate(-3deg)}
+#start p{margin:0;opacity:.75;max-width:30ch}
+#go{font:inherit;font-weight:800;font-size:22px;padding:18px 40px;border:0;border-radius:999px;background:var(--pop);color:#2a1a00;box-shadow:0 6px 0 #b8901a}
+#go:active{transform:translateY(4px);box-shadow:0 2px 0 #b8901a}
+#go:focus-visible{outline:3px solid var(--hot);outline-offset:4px}
+#tag{position:fixed;top:calc(env(safe-area-inset-top,0px) + 14px);left:0;right:0;text-align:center;font-weight:800;font-size:20px;text-shadow:0 2px 8px #000}
+#strip{position:fixed;left:0;right:0;bottom:env(safe-area-inset-bottom,0px);display:flex;gap:8px;padding:10px;overflow-x:auto}
+#strip>*{height:120px;aspect-ratio:3/4;object-fit:cover;border-radius:14px;border:2px solid var(--pop);flex:none;background:#000}
+#msg{position:fixed;left:0;right:0;bottom:150px;text-align:center;font-size:14px;text-shadow:0 1px 6px #000}
+</style></head><body>
+<video id="v" class="src" playsinline muted></video>
+<canvas id="c"></canvas>
+<div id="tag"></div><div id="msg"></div><div id="strip" aria-label="Your funny clips"></div>
+<div id="start"><h1>Funny<br>Face</h1><p>Opens your front camera and keeps making silly faces and short clips by itself.</p>
+<button id="go">Start camera</button></div>
+<script type="module">
+import {FaceDetector,FilesetResolver} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3";
+const $=id=>document.getElementById(id),v=$('v'),c=$('c'),x=c.getContext('2d'),strip=$('strip'),tag=$('tag'),msg=$('msg');
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const emo=['🤪','😜','🥸','👽','🤡','🤠','😵‍💫'];
+const filters=['none','hue-rotate(90deg) saturate(1.6)','contrast(1.4) saturate(2)','invert(1) hue-rotate(180deg)','sepia(1) hue-rotate(200deg) saturate(2)'];
+const effects={
+ 'Big eyes':(f,v,W,H,t)=>{const r=f.s*.12;f.eyes.forEach(e=>{x.save();x.beginPath();x.arc(e.x,e.y,r*1.7,0,7);x.clip();x.drawImage(v,e.x-r*.55,e.y-r*.55,r*1.1,r*1.1,e.x-r*1.7,e.y-r*1.7,r*3.4,r*3.4);x.restore();x.strokeStyle='#fff';x.lineWidth=4;x.beginPath();x.arc(e.x,e.y,r*1.7,0,7);x.stroke()})},
+ 'Googly eyes':(f,v,W,H,t)=>{const r=f.s*.15;f.eyes.forEach((e,i)=>{x.fillStyle='#fff';x.beginPath();x.arc(e.x,e.y,r,0,7);x.fill();x.fillStyle='#111';x.beginPath();x.arc(e.x+Math.sin(t/180+i)*r*.45,e.y+Math.cos(t/150+i)*r*.45,r*.45,0,7);x.fill()})},
+ 'Clown':(f)=>{x.fillStyle='#e8212f';x.beginPath();x.arc(f.nose.x,f.nose.y,f.s*.11,0,7);x.fill();x.font=f.s*.6+'px serif';x.textAlign='center';x.fillText('🎈',f.cx,f.top)},
+ 'Big head':(f,v,W,H)=>{const k=1.6,r=f.s*.62;x.save();x.beginPath();x.ellipse(f.cx,f.cy,r*k*.8,r*k,0,0,7);x.clip();x.drawImage(v,f.cx-r,f.cy-r*1.2,r*2,r*2.4,f.cx-r*k,f.cy-r*k*1.2,r*2*k,r*2.4*k);x.restore()},
+ 'Emoji face':(f,v,W,H,t,e)=>{x.font=f.s*1.5+'px serif';x.textAlign='center';x.textBaseline='middle';x.fillText(e,f.cx,f.cy);x.textBaseline='alphabetic'}
+};
+let det,fx,face=false,recording=false,aiOff=false;
+function newFx(){const n=pick(Object.keys(effects));fx={n,fn:effects[n],f:pick(filters),e:pick(emo)};tag.textContent=n;}
+function geo(d,W,H){const b=d.boundingBox,k=d.keypoints,P=p=>({x:(1-0+0)*p.x*W,y:p.y*H});
+ return{s:b.width,cx:b.originX+b.width/2,cy:b.originY+b.height/2,top:b.originY,eyes:[P(k[0]),P(k[1])],nose:P(k[2])}}
+function frame(t){
+ if(v.readyState>=2){
+  if(c.width!==v.videoWidth){c.width=v.videoWidth;c.height=v.videoHeight}
+  const W=c.width,H=c.height;let ds=[];
+  try{ds=det.detectForVideo(v,t).detections}catch(e){}
+  x.filter=fx.f;x.drawImage(v,0,0,W,H);x.filter='none';
+  face=ds.length>0;ds.forEach(d=>fx.fn(geo(d,W,H),v,W,H,t,fx.e));
+ }
+ requestAnimationFrame(frame)}
+function addItem(el){strip.prepend(el);while(strip.children.length>6){const o=strip.lastChild;o.src&&URL.revokeObjectURL(o.src);o.remove()}}
+function clip(){
+ if(!face||recording){return}
+ recording=true;const mime=MediaRecorder.isTypeSupported('video/webm;codecs=vp9')?'video/webm;codecs=vp9':'video/webm',ch=[];
+ const mr=new MediaRecorder(c.captureStream(24),{mimeType:mime});
+ mr.ondataavailable=e=>e.data.size&&ch.push(e.data);
+ mr.onstop=()=>{recording=false;const el=document.createElement('video');el.src=URL.createObjectURL(new Blob(ch,{type:'video/webm'}));el.muted=el.loop=el.autoplay=el.playsInline=true;el.style.transform='scaleX(-1)';
+  el.onclick=()=>{const a=document.createElement('a');a.href=el.src;a.download='funny-clip.webm';a.click()};addItem(el)};
+ mr.start();setTimeout(()=>mr.stop(),4000)}
+function loop(fn,min,max){const go=()=>{fn();setTimeout(go,min+Math.random()*(max-min))};setTimeout(go,min)}
+const twists=['wearing sunglasses and a crown','as a medieval knight','as a superhero with a banana cape','riding a unicorn','as an astronaut eating pizza'];
+async function ai(){
+ if(aiOff)return;
+ try{const r=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:'funny cartoon portrait of a person '+pick(twists)})});
+  if(!r.ok)throw 0;const j=await r.json(),im=new Image();im.src=j.image;addItem(im);msg.textContent=''}
+ catch(e){aiOff=true;msg.textContent='AI images paused (free limit). Live effects keep going.';setTimeout(()=>{aiOff=false;msg.textContent=''},600000)}}
+$('go').onclick=async()=>{
+ $('go').disabled=true;$('go').textContent='Loading…';
+ try{
+  v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:720}},audio:false});await v.play();
+  const fs=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm');
+  det=await FaceDetector.createFromOptions(fs,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite'},runningMode:'VIDEO'});
+  $('start').remove();newFx();loop(newFx,5000,8000);loop(clip,9000,14000);loop(ai,40000,80000);
+  navigator.wakeLock?.request('screen').catch(()=>{});requestAnimationFrame(frame);
+ }catch(e){$('go').disabled=false;$('go').textContent='Start camera';alert('Could not start: allow camera access, then try again.')}};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+</script></body></html>
